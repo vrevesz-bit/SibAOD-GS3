@@ -1,0 +1,55 @@
+name: Build & Release SibAOD APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate Release Keystore
+        run: |
+          keytool -genkeypair -v -keystore release.keystore -alias sibaod \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass sibaod123 -keypass sibaod123 \
+            -dname "CN=SibAOD, OU=Dev, O=SibAOD, L=Szolnok, ST=HU, C=HU"
+
+      - name: Build Unsigned Release APK
+        run: gradle assembleRelease
+
+      - name: Sign Release APK
+        run: |
+          BUILD_TOOLS=$(find $ANDROID_HOME/build-tools -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          $BUILD_TOOLS/zipalign -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
+          $BUILD_TOOLS/apksigner sign --ks release.keystore --ks-pass pass:sibaod123 --key-pass pass:sibaod123 --out "SibAOD-GS3-${{ github.ref_name }}.apk" app-release-aligned.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SibAOD-GS3-${{ github.ref_name }}
+          path: SibAOD-GS3-*.apk
+
+      - name: Publish to GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SibAOD-GS3-*.apk
